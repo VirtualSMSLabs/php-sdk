@@ -1,0 +1,39 @@
+{
+    "name": "virtualsmslabs/php-sdk",
+    "description": "PHP SDK for the VirtualSMS Consumer API — SMS verification, phone number rental, and activation management.",
+    "type": "library",
+    "license": "MIT",
+    "version": "1.0.0",
+    "keywords": ["sms", "verification", "phone", "virtual", "virtualsms", "sms-activate", "otp"],
+    "authors": [
+        {
+            "name": "VirtualSMS Labs",
+            "email": "contact@virtualsms.de"
+        }
+    ],
+    "require": {
+        "php": ">=8.0",
+        "ext-curl": "*",
+        "ext-json": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "VirtualSMS\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "VirtualSMS\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable"
+}
