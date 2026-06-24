@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace VirtualSMS;
 
 use VirtualSMS\Constants\ActivationStatus;
+use VirtualSMS\Exceptions\RateLimitException;
 use VirtualSMS\Exceptions\VirtualSMSException;
 use VirtualSMS\Parser\TextResponseParser;
 use VirtualSMS\Parser\ParsedResponse;
 use VirtualSMS\Response\BalanceResponse;
 use VirtualSMS\Response\NumberResponse;
+use VirtualSMS\Response\RateLimitInfo;
 use VirtualSMS\Response\StatusResponse;
 use VirtualSMS\Transport\TransportInterface;
 use VirtualSMS\Transport\CurlTransport;
@@ -17,7 +19,7 @@ use VirtualSMS\Transport\Response;
 
 class VirtualSMSClient
 {
-    public const VERSION = '1.0.0';
+    public const VERSION = '1.1.0';
     public const SDK_LANGUAGE = 'php';
 
     private string $apiKey;
@@ -25,6 +27,7 @@ class VirtualSMSClient
     private TransportInterface $transport;
     private TextResponseParser $parser;
     private string $machineId;
+    private ?RateLimitInfo $rateLimitInfo = null;
 
     public function __construct(
         string $apiKey,
@@ -36,6 +39,11 @@ class VirtualSMSClient
         $this->transport = $transport ?? new CurlTransport();
         $this->parser = new TextResponseParser();
         $this->machineId = substr(hash('sha256', php_uname() . PHP_SAPI), 0, 32);
+    }
+
+    public function getRateLimitInfo(): ?RateLimitInfo
+    {
+        return $this->rateLimitInfo;
     }
 
     public function getBalance(): BalanceResponse
@@ -317,7 +325,26 @@ class VirtualSMSClient
         $url = $this->baseUrl . '/stubs/handler_api?' . http_build_query($queryParams);
         $headers = $this->buildHeaders();
 
-        return $this->transport->send($url, $headers);
+        $response = $this->transport->send($url, $headers);
+
+        $this->rateLimitInfo = $this->extractRateLimitInfo($response->headers);
+
+        return $response;
+    }
+
+    private function extractRateLimitInfo(array $headers): ?RateLimitInfo
+    {
+        $limit = $headers['X-RateLimit-Limit'] ?? null;
+        $remaining = $headers['X-RateLimit-Remaining'] ?? null;
+
+        if ($limit === null && $remaining === null) {
+            return null;
+        }
+
+        return new RateLimitInfo(
+            (int) ($limit ?? 0),
+            (int) ($remaining ?? 0),
+        );
     }
 
     private function buildHeaders(): array
@@ -334,13 +361,36 @@ class VirtualSMSClient
     {
         if (!$parsed->isSuccess) {
             $retryAfter = null;
+            $rateLimitLimit = null;
+            $rateLimitRemaining = null;
+
             if (isset($response->headers['Retry-After'])) {
                 $retryAfter = (int) $response->headers['Retry-After'];
             }
+            if (isset($response->headers['X-RateLimit-Limit'])) {
+                $rateLimitLimit = (int) $response->headers['X-RateLimit-Limit'];
+            }
+            if (isset($response->headers['X-RateLimit-Remaining'])) {
+                $rateLimitRemaining = (int) $response->headers['X-RateLimit-Remaining'];
+            }
+
+            $errorCode = $parsed->errorCode ?? 'UNKNOWN';
+
+            if ($response->statusCode === 429) {
+                throw new RateLimitException(
+                    VirtualSMSException::messageForCode($errorCode),
+                    $errorCode,
+                    $response->statusCode,
+                    $retryAfter ?? 0,
+                    $rateLimitLimit,
+                    $rateLimitRemaining,
+                );
+            }
+
             throw VirtualSMSException::fromErrorCode(
-                $parsed->errorCode ?? 'UNKNOWN',
+                $errorCode,
                 $response->statusCode,
-                $retryAfter
+                $retryAfter,
             );
         }
     }

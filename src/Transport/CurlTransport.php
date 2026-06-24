@@ -19,6 +19,8 @@ class CurlTransport implements TransportInterface
     {
         $ch = curl_init();
 
+        $responseHeaders = [];
+
         curl_setopt_array($ch, [
             CURLOPT_URL => $url,
             CURLOPT_RETURNTRANSFER => true,
@@ -29,6 +31,16 @@ class CurlTransport implements TransportInterface
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HEADERFUNCTION => function ($curl, $header) use (&$responseHeaders) {
+                $len = strlen($header);
+                $parts = explode(':', $header, 2);
+                if (count($parts) === 2) {
+                    $name = trim($parts[0]);
+                    $value = trim($parts[1]);
+                    $responseHeaders[$name] = $value;
+                }
+                return $len;
+            },
         ]);
 
         $body = curl_exec($ch);
@@ -39,10 +51,6 @@ class CurlTransport implements TransportInterface
             curl_close($ch);
             throw new RuntimeException('HTTP request failed: ' . $error);
         }
-
-        $headerSize = curl_getinfo($ch, CURLINFO_HEADER_SIZE);
-        $rawHeaders = curl_getinfo($ch, CURLINFO_HEADER_OUT);
-        $responseHeaders = [];
 
         curl_close($ch);
 

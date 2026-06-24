@@ -1,0 +1,50 @@
+name: Release Verification
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  verify:
+    name: Verify tag matches package version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: curl, json
+          coverage: none
+
+      - name: Extract tag version
+        id: tag
+        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+
+      - name: Check composer.json version
+        run: |
+          COMPOSER_VERSION=$(jq -r '.version' composer.json)
+          if [ "$COMPOSER_VERSION" != "${{ steps.tag.outputs.version }}" ]; then
+            echo "::error::composer.json version ($COMPOSER_VERSION) does not match tag (${{ steps.tag.outputs.version }})"
+            exit 1
+          fi
+          echo "composer.json version: $COMPOSER_VERSION"
+
+      - name: Check VirtualSMSClient VERSION constant
+        run: |
+          CLIENT_VERSION=$(grep "const VERSION" src/VirtualSMSClient.php | sed -E "s/.*VERSION = '([^']+)'.*/\1/")
+          if [ "$CLIENT_VERSION" != "${{ steps.tag.outputs.version }}" ]; then
+            echo "::error::VirtualSMSClient::VERSION ($CLIENT_VERSION) does not match tag (${{ steps.tag.outputs.version }})"
+            exit 1
+          fi
+          echo "VirtualSMSClient::VERSION: $CLIENT_VERSION"
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run tests
+        run: vendor/bin/phpunit --testdox

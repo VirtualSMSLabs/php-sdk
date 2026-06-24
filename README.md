@@ -3,6 +3,7 @@
 PHP SDK for the VirtualSMS Consumer API — SMS verification, phone number rental, and activation management.
 
 [![Packagist](https://img.shields.io/packagist/v/virtualsmslabs/php-sdk)](https://packagist.org/packages/virtualsmslabs/php-sdk)
+[![CI](https://github.com/VirtualSMSLabs/php-sdk/actions/workflows/tests.yml/badge.svg)](https://github.com/VirtualSMSLabs/php-sdk/actions/workflows/tests.yml)
 [![License](https://img.shields.io/github/license/VirtualSMSLabs/php-sdk)](LICENSE)
 [![PHP](https://img.shields.io/packagist/php-v/virtualsmslabs/php-sdk)](https://www.php.net/)
 
@@ -251,7 +252,7 @@ try {
 | Error Code | Exception | Description |
 |-----------|-----------|-------------|
 | `BAD_KEY` | `AuthenticationException` | Invalid API key |
-| `BANNED` | `AuthenticationException` | Account banned or IP blocked |
+| `BANNED` | `AuthenticationException` (HTTP 403) / `RateLimitException` (HTTP 429) | Account banned / Rate limited |
 | `PURCHASE_RESTRICTED` | `AuthenticationException` | User restricted from purchasing |
 | `SERVICE_RESTRICTED` | `AuthenticationException` | Service restricted for account |
 | `NO_BALANCE` | `InsufficientBalanceException` | Insufficient balance |
@@ -275,12 +276,54 @@ The SDK sends anonymous tracking headers with every request for analytics and de
 
 | Header | Value | Privacy |
 |--------|-------|---------|
-| `X-SDK-Version` | `1.0.0` | SDK version string |
+| `X-SDK-Version` | `1.1.0` | SDK version string |
 | `X-SDK-Language` | `php` | SDK language |
 | `X-SDK-Machine-Id` | SHA-256 hash of `php_uname()` + PHP SAPI (truncated to 32 chars) | Irreversible hash — no hostname or IP exposed |
 | `X-SDK-Timestamp` | ISO 8601 UTC timestamp | Request time |
 
 No personally identifiable information is transmitted. The machine ID is a one-way hash and cannot be reversed to identify the source machine.
+
+## Rate Limiting
+
+The API enforces rate limits and returns `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers on every response. The SDK captures these automatically.
+
+### Checking Rate Limit Status
+
+```php
+$client->getBalance();
+
+$info = $client->getRateLimitInfo();
+if ($info !== null) {
+    echo "Limit: {$info->limit}, Remaining: {$info->remaining}" . PHP_EOL;
+}
+```
+
+`getRateLimitInfo()` returns `null` before any request has been made, or if the API did not send rate-limit headers.
+
+### Handling Rate Limit Errors (HTTP 429)
+
+When the rate limit is exceeded, the API returns HTTP 429 with a `Retry-After` header. The SDK throws a `RateLimitException`:
+
+```php
+use VirtualSMS\Exceptions\RateLimitException;
+
+try {
+    $client->getNumber('wa', 73);
+} catch (RateLimitException $e) {
+    echo "Rate limited. Retry after {$e->retryAfter} seconds." . PHP_EOL;
+    echo "Limit: {$e->rateLimitLimit}, Remaining: {$e->rateLimitRemaining}" . PHP_EOL;
+    // $e->rateLimitLimit and $e->rateLimitRemaining may be null if
+    // the API did not include them in the 429 response
+}
+```
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `$retryAfter` | `int` | Seconds to wait before retrying (0 if not provided) |
+| `$rateLimitLimit` | `?int` | Maximum requests allowed in the window (`null` if absent) |
+| `$rateLimitRemaining` | `?int` | Remaining requests in the window (`null` if absent) |
+
+The last successful `getRateLimitInfo()` is also available after a `RateLimitException` is caught, reflecting the rate-limit headers from the 429 response itself.
 
 ## Custom Transport
 

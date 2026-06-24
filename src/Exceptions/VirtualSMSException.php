@@ -42,7 +42,7 @@ class VirtualSMSException extends Exception
         };
     }
 
-    private static function messageForCode(string $errorCode): string
+    public static function messageForCode(string $errorCode): string
     {
         return match ($errorCode) {
             'BAD_KEY' => 'Invalid or missing API key.',

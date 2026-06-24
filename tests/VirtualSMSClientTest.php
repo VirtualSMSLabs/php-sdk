@@ -12,8 +12,10 @@ use VirtualSMS\Constants\ActivationStatus;
 use VirtualSMS\Exceptions\AuthenticationException;
 use VirtualSMS\Exceptions\InsufficientBalanceException;
 use VirtualSMS\Exceptions\NoNumbersException;
+use VirtualSMS\Exceptions\RateLimitException;
 use VirtualSMS\Response\BalanceResponse;
 use VirtualSMS\Response\NumberResponse;
+use VirtualSMS\Response\RateLimitInfo;
 
 class VirtualSMSClientTest extends TestCase
 {
@@ -321,6 +323,113 @@ class VirtualSMSClientTest extends TestCase
 
         $this->assertSame($firstId, $secondId);
         $this->assertSame(32, strlen($firstId));
+    }
+
+    public function test_get_rate_limit_info_returns_null_before_any_request(): void
+    {
+        $this->assertNull($this->client->getRateLimitInfo());
+    }
+
+    public function test_get_rate_limit_info_returns_headers_after_successful_request(): void
+    {
+        $this->transport->setResponse(new Response(200, 'ACCESS_BALANCE:10.50', [
+            'X-RateLimit-Limit' => '100',
+            'X-RateLimit-Remaining' => '99',
+        ]));
+
+        $this->client->getBalance();
+
+        $info = $this->client->getRateLimitInfo();
+        $this->assertNotNull($info);
+        $this->assertSame(100, $info->limit);
+        $this->assertSame(99, $info->remaining);
+    }
+
+    public function test_get_rate_limit_info_updates_on_each_request(): void
+    {
+        $this->transport->setResponse(new Response(200, 'ACCESS_BALANCE:10.50', [
+            'X-RateLimit-Limit' => '100',
+            'X-RateLimit-Remaining' => '99',
+        ]));
+        $this->client->getBalance();
+        $this->assertSame(99, $this->client->getRateLimitInfo()->remaining);
+
+        $this->transport->setResponse(new Response(200, 'ACCESS_BALANCE:10.50', [
+            'X-RateLimit-Limit' => '100',
+            'X-RateLimit-Remaining' => '98',
+        ]));
+        $this->client->getBalance();
+        $this->assertSame(98, $this->client->getRateLimitInfo()->remaining);
+    }
+
+    public function test_get_rate_limit_info_returns_null_when_headers_absent(): void
+    {
+        $this->transport->setResponse(new Response(200, 'ACCESS_BALANCE:10.50'));
+
+        $this->client->getBalance();
+
+        $this->assertNull($this->client->getRateLimitInfo());
+    }
+
+    public function test_http_429_throws_rate_limit_exception_with_limit_and_remaining(): void
+    {
+        $this->transport->setResponse(new Response(429, 'BANNED', [
+            'Retry-After' => '60',
+            'X-RateLimit-Limit' => '100',
+            'X-RateLimit-Remaining' => '0',
+        ]));
+
+        try {
+            $this->client->getBalance();
+            $this->fail('Expected RateLimitException was not thrown');
+        } catch (RateLimitException $e) {
+            $this->assertSame(60, $e->retryAfter);
+            $this->assertSame(100, $e->rateLimitLimit);
+            $this->assertSame(0, $e->rateLimitRemaining);
+        }
+    }
+
+    public function test_http_429_throws_rate_limit_exception_without_rate_limit_headers(): void
+    {
+        $this->transport->setResponse(new Response(429, 'BANNED', [
+            'Retry-After' => '30',
+        ]));
+
+        try {
+            $this->client->getBalance();
+            $this->fail('Expected RateLimitException was not thrown');
+        } catch (RateLimitException $e) {
+            $this->assertSame(30, $e->retryAfter);
+            $this->assertNull($e->rateLimitLimit);
+            $this->assertNull($e->rateLimitRemaining);
+        }
+    }
+
+    public function test_rate_limit_info_populated_even_on_429(): void
+    {
+        $this->transport->setResponse(new Response(429, 'BANNED', [
+            'Retry-After' => '60',
+            'X-RateLimit-Limit' => '100',
+            'X-RateLimit-Remaining' => '0',
+        ]));
+
+        try {
+            $this->client->getBalance();
+        } catch (RateLimitException $e) {
+        }
+
+        $info = $this->client->getRateLimitInfo();
+        $this->assertNotNull($info);
+        $this->assertSame(100, $info->limit);
+        $this->assertSame(0, $info->remaining);
+    }
+
+    public function test_http_403_banned_throws_authentication_exception_not_rate_limit(): void
+    {
+        $this->transport->setResponse(new Response(403, 'BANNED'));
+
+        $this->expectException(AuthenticationException::class);
+        $this->client->getBalance();
     }
 }
 
